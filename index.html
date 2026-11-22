@@ -408,7 +408,7 @@ function resumenMes(list,m){
 
 /* ================= navegación ================= */
 const TITLES={inicio:'Inicio',registrar:'Registrar',pagar:'Por pagar',movs:'Movimientos',tarjeta:'Tarjeta y deudas',ajustes:'Ajustes'};
-function go(v,keep,desdeAtras){ if(!desdeAtras&&v!==st.view) history.pushState({v},''); st.view=v; if(!keep){ st.editing=null; if(v==='registrar') st.form=null; }
+function go(v,keep,desdeAtras){ if(!desdeAtras&&v!==st.view) history.pushState({v},''); st.view=v; if(!keep){ st.editing=null; if(v==='registrar'){ st.form=null; st.focusMonto=true; } }
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
   $('#title').textContent=st.editing?'Editar movimiento':TITLES[v]; render(); window.scrollTo(0,0); }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>go(b.dataset.v));
@@ -792,7 +792,7 @@ function viewRegistrar(){
   return `<div class="card">
     <div class="seg" id="tipo"><button data-t="Egreso" class="${T==='Egreso'?'on out':''}">Egreso</button><button data-t="Ingreso" class="${T==='Ingreso'?'on in':''}">Ingreso</button><button data-t="Transferencia" class="${mv?'on mv':''}">Mover plata</button></div>
     <label class="lbl" for="valor">${f.estado==='pendiente'&&!mv?'Monto a pagar':'Monto'}</label>
-    <div class="amount"><span>$</span><input id="valor" inputmode="numeric" autocomplete="off" placeholder="0" value="${moneyStr(f.valor)}"></div>
+    <div class="amount"><span>$</span><input id="valor" inputmode="numeric" enterkeyhint="done" autocomplete="off" placeholder="0" value="${moneyStr(f.valor)}"></div>
     ${mv?`
       <label class="lbl">Desde</label>${chipsCuentas('corig',CUENTAS.filter(c=>c.tipo!=='tarjeta'),f.cuenta)}
       <label class="lbl">Hacia</label>${chipsCuentas('cdest',CUENTAS.filter(c=>c.id!==f.cuenta),f.destino)}
@@ -805,7 +805,7 @@ function viewRegistrar(){
     <div class="chips" id="cats">${cats.map(c=>`<button class="chip ${c===f.categoria?'on':''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
     ${T==='Egreso'&&f.categoria==='Ahorros'&&hayCajitas?`<div class="note">💡 ¿Pasaste esta plata a una cajita tuya? Regístralo como <b>Mover plata</b> para que la cajita sume. <button class="link" id="aMover">Cambiar a Mover plata</button></div>`:''}
     <label class="lbl" for="concepto">Concepto</label>
-    <input class="txt" id="concepto" list="dl-con" placeholder="Ej: Mercado" value="${esc(f.concepto)}" autocomplete="off">
+    <input class="txt" id="concepto" list="dl-con" enterkeyhint="done" placeholder="Ej: Mercado" value="${esc(f.concepto)}" autocomplete="off">
     <div class="chips" id="cons" style="margin-top:8px">${conceptosDe(f.categoria).map(c=>`<button class="chip ${c===f.concepto?'on':''}" data-k="${esc(c)}">${esc(c)}</button>`).join('')}</div>
     ${hay?`<label class="lbl">${T==='Ingreso'?'¿A dónde entró?':'¿Con qué pagaste?'}</label>${chipsCuentas('ccta',listaPago,f.cuenta)}`
       :(T==='Egreso'?`<label class="lbl">Medio de pago</label><div class="chips" id="mets">${METODOS_SIN_CUENTAS.map(c=>`<button class="chip ${c===f.metodo?'on':''}" data-m="${esc(c)}">${esc(c)}</button>`).join('')}</div>`:'')}
@@ -813,9 +813,10 @@ function viewRegistrar(){
     ${T==='Egreso'&&pers.length&&!ctaPersona?`<label class="switch"><input type="checkbox" id="porotro" ${f.para?'checked':''}> Lo pagué por otra persona (cruce de cuentas)</label>
       <div class="${f.para?'':'hide'}" id="paraBox" style="margin-top:8px">${chipsCuentas('cpara',pers,f.para)}<p class="small muted">Se le suma a ${esc(cuenta(f.para)?.nombre||'esa persona')} y no cuenta como egreso tuyo.</p></div>`:''}
     ${esTC&&f.estado==='pagado'?`<label class="switch"><input type="checkbox" id="sep" ${f.separado?'checked':''}> Ya separé esta plata en la cajita</label>`:''}
-    <label class="lbl">Estado</label>
-    <div class="seg" id="estado"><button data-e="pagado" class="${f.estado==='pagado'?'on':''}">${T==='Ingreso'?'Recibido':'Pagado'}</button><button data-e="pendiente" class="${f.estado==='pendiente'?'on':''}">${T==='Ingreso'?'Por recibir':'Pendiente'}</button></div>
-    <div class="${f.estado==='pendiente'?'':'hide'}"><label class="lbl" for="vence">Fecha límite</label><input class="txt" type="date" id="vence" value="${esc(f.vence)}"></div>`}
+    ${esTC?`<div class="note">💳 Compra con tarjeta: queda en el ciclo de ${esc(cta.nombre)}${(()=>{ const c=ciclo(cta); return c&&c.act.pago?` y se paga con el extracto del ${shortDate(c.act.pago)}`:''; })()}. No hace falta marcarla pendiente.</div>`:''}
+    <div class="${esTC?'hide':''}"><label class="lbl">Estado</label>
+    <div class="seg" id="estado"><button data-e="pagado" class="${f.estado==='pagado'?'on':''}">${T==='Ingreso'?'Recibido':'Pagado'}</button><button data-e="pendiente" class="${f.estado==='pendiente'?'on':''}">${T==='Ingreso'?'Por recibir':'Pendiente'}</button></div></div>
+    <div class="${f.estado==='pendiente'&&!esTC?'':'hide'}"><label class="lbl" for="vence">Fecha límite</label><input class="txt" type="date" id="vence" value="${esc(f.vence)}"></div>`}
     ${(()=>{ const cs=[cta,mv?cuenta(f.destino):null].filter(c=>c&&c.tipo!=='prestamo'); if(f.estado==='pendiente'||!cs.length) return '';
         if(cs.every(c=>f.fecha<c.desde)) return `<div class="note">Esta fecha es anterior a cuando creaste ${esc(cs.map(c=>c.nombre).join(' / '))}: queda como historial y no cambia el saldo.</div>`;
         if(cs.some(c=>f.fecha<=c.desde)) return `<label class="switch"><input type="checkbox" id="yades" ${f.yaDesc?'checked':''}> Ya estaba descontado en el saldo que puse al crear la cuenta</label>`; return ''; })()}
@@ -860,7 +861,10 @@ function bindRegistrar(){
   if($('#cancelar')) $('#cancelar').onclick=()=>{ st.editing=null; st.form=null; go('movs'); };
   if($('#borrar')) $('#borrar').onclick=async()=>{ if(!confirm('¿Eliminar este movimiento?')) return;
     try{ await S.remove('movimientos',st.editing); MOVS=MOVS.filter(m=>m.id!==st.editing); for(const k in MCACHE) MCACHE[k]=MCACHE[k].filter(m=>m.id!==st.editing); toast('Eliminado'); st.editing=null; st.form=null; refreshBadge(); go('movs'); }catch(e){ toast(e.message); } };
-  if(!st.editing) setTimeout(()=>$('#valor')?.focus(),50);
+  // El teclado se abre solo al entrar a Registrar (o tras guardar), no cada vez que tocas una opción
+  if(st.focusMonto&&!st.editing){ st.focusMonto=false; setTimeout(()=>$('#valor')?.focus(),50); }
+  const cerrarTeclado=e=>{ if(e.key==='Enter'){ e.preventDefault(); e.target.blur(); } };
+  $('#valor').addEventListener('keydown',cerrarTeclado); $('#concepto')?.addEventListener('keydown',cerrarTeclado);
 }
 async function guardar(){
   readForm(); const f=st.form; const T=f.tipo; if(!f.valor){ toast('Escribe el monto'); $('#valor').focus(); return; }
@@ -870,9 +874,10 @@ async function guardar(){
     rec={fecha:f.fecha,tipo:T,categoria:cm,concepto:f.concepto||(dst?.tipo==='tarjeta'?`Pago ${dst.nombre}`:`A ${dst?.nombre||''}`),monto:f.valor,presupuesto:null,metodo:'Transferencia',cuenta:f.cuenta,destino:f.destino,estado:'pagado',separado:false,vence:'',nota:f.nota};
   } else {
     if(!f.concepto){ toast('Escribe o elige un concepto'); $('#concepto').focus(); return; }
-    const pend=f.estado==='pendiente'; const met=CUENTAS.length?metodoDe(T,f.cuenta):(T==='Ingreso'?'N/A':f.metodo);
-    if(CUENTAS.length&&!f.cuenta&&!pend){ toast(T==='Ingreso'?'Elige a dónde entró':'Elige con qué pagaste'); return; }
-    const esTC=met==='Crédito';
+    const met=CUENTAS.length?metodoDe(T,f.cuenta):(T==='Ingreso'?'N/A':f.metodo);
+    if(CUENTAS.length&&!f.cuenta&&f.estado!=='pendiente'){ toast(T==='Ingreso'?'Elige a dónde entró':'Elige con qué pagaste'); return; }
+    const esTC=met==='Crédito'; if(esTC){ f.estado='pagado'; }
+    const pend=f.estado==='pendiente';
     const para=T==='Egreso'&&f.para&&f.para!==f.cuenta&&cuenta(f.para)?f.para:'';
     rec={fecha:f.fecha,tipo:T,categoria:f.categoria,concepto:f.concepto,metodo:met||'Débito',cuenta:f.cuenta||'',destino:para,estado:f.estado,
       monto:pend?null:f.valor,presupuesto:pend?f.valor:(f.presupuesto||(esTC?f.valor:null)),separado:esTC&&!pend?!!f.separado:false,vence:pend?(f.vence||f.fecha):'',nota:f.nota};
@@ -911,7 +916,11 @@ function viewPagar(){
     return `<li class="item" data-id="${r.id}"><div class="ic">${ic}</div><div class="main"><div class="t">${esc(r.concepto)}</div>
       <div class="s">${late?'<span class="tag late" style="margin:0">Vencida</span> ':soon?'<span class="tag warn" style="margin:0">Pronto</span> ':''}${d?dayLabel(d):''}${r.sub?` · ${esc(r.sub)}`:` · ${esc(r.categoria)}`}</div></div>
       <div class="v">${fmt(r.valor??r.presupuesto)}</div><button class="payb" data-pay="${r.id}">${r.tipo==='Ingreso'?'Recibí':r.virtual==='deuda'?'Abonar':r.virtual==='persona'?'Le pagué':'Pagar'}</button></li>`; };
-  const accesos=tarjetas().map(t=>{ const ps=porSeparar(t); return ps.length?`<div class="card" style="display:flex;align-items:center;gap:10px"><div style="flex:1"><b>💳 ${esc(t.nombre)}</b><div class="small muted">${ps.length} compras sin separar · ${fmt(sum(ps))}</div></div><button class="btn small" data-sep="${t.id}">Separar</button></div>`:''; }).join('')
+  const accesos=tarjetas().map(t=>{ const ps=porSeparar(t).sort((a,b)=>b.fecha.localeCompare(a.fecha)); if(!ps.length) return ''; const c=ciclo(t);
+      const grupo=(arr,tit)=>arr.length?`<div class="day">${tit} · ${fmt(sum(arr))}</div><ul class="list">${arr.map(r=>`<li class="item" data-mov="${r.id}"><div class="main"><div class="t">${esc(r.concepto)}${r.destino?` <span class="tag">por ${esc(cuenta(r.destino)?.nombre||'otro')}</span>`:''}</div><div class="s">${shortDate(r.fecha)} · ${esc(r.categoria)}${r.nota?' · '+esc(r.nota.split(' · ')[0]):''}</div></div><div class="v">${fmt(r.monto)}</div></li>`).join('')}</ul>`:'';
+      const ext=c?ps.filter(r=>r.fecha<c.act.desde):ps, act=c?ps.filter(r=>r.fecha>=c.act.desde):[];
+      return `<div class="card"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><b>💳 ${esc(t.nombre)}</b><div class="small muted">${ps.length} compras sin separar · ${fmt(sum(ps))}</div></div><button class="btn small" data-sep="${t.id}">Separar</button></div>
+        <details><summary>Ver compras</summary>${grupo(ext,c?`Extracto (pagar el ${shortDate(c.ext.pago)})`:'Compras')}${grupo(act,c?`Ciclo actual (pagar el ${shortDate(c.act.pago)})`:'')}</details></div>`; }).join('')
     +personas().map(p=>`<div class="card" style="display:flex;align-items:center;gap:10px"><div style="flex:1"><b>🧑 Cruce con ${esc(p.nombre)}</b><div class="small muted">${txtPersona(p,saldos()[p.id])}</div></div><button class="btn small" data-cruce="${p.id}">Cruce</button></div>`).join('');
   return accesos+`<div class="kpis"><div class="kpi"><div class="k">Total por pagar</div><div class="n out">${fmt(sum(egr,r=>r.valor))}</div></div>
     <div class="kpi"><div class="k">Vencidas</div><div class="n ${venc?'out':''}">${venc} <span class="small muted">de ${egr.length}</span></div></div></div>
@@ -922,6 +931,7 @@ function viewPagar(){
 }
 function bindPagar(){
   $('#main').onclick=e=>{ const sp=e.target.closest('[data-sep]'); if(sp) return separarDlg(cuenta(sp.dataset.sep));
+    const mv=e.target.closest('[data-mov]'); if(mv){ const r=MOVS.find(x=>x.id===mv.dataset.mov); if(r) return editar(r); }
     const cz=e.target.closest('[data-cruce]'); if(cz) return cruceDlg(cuenta(cz.dataset.cruce));
     const p=e.target.closest('[data-pay]'); const id=(p||e.target.closest('.item'))?.dataset[p?'pay':'id']; if(!id) return;
     if(id.startsWith('v_')){ const c=cuenta(id.slice(2)); if(!c) return; const v=pendVirtuales().find(x=>x.id===id); return c.tipo==='prestamo'?cobrarDlg(c,'pago',v?.valor):pagarPasivoDlg(c,v?.valor); }
@@ -1033,7 +1043,7 @@ function viewAjustes(){
   <div class="card"><h3>📥 Importar historial</h3><p class="small muted">Sube <code>historial_2026.json</code>. Hazlo una sola vez: si lo subes dos veces, se duplican.</p>
     <input type="file" id="fimp" accept=".json,application/json" class="txt"><div id="impst" class="small" style="margin-top:8px"></div></div>
   <div class="card"><h3>📤 Exportar</h3><p class="small muted">Descarga todo en CSV con las mismas columnas de tu Excel.</p><button class="btn sec" id="exp">Descargar CSV</button></div>
-  <p class="small muted" style="text-align:center">Mis Cuentas v3.3 · Nunca pide ni guarda claves de tu banco.</p>`;
+  <p class="small muted" style="text-align:center">Mis Cuentas v3.5 · Nunca pide ni guarda claves de tu banco.</p>`;
 }
 function bindAjustes(){
   $('#pnomok').onclick=async()=>{ try{ await savePerfil({nombre:$('#pnom').value.trim()}); toast('Perfil guardado'); }catch(e){ toast(e.message); } };
