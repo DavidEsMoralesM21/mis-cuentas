@@ -504,7 +504,10 @@ async function monthCard(m){
    Tú le debes: lo que queda a su cuenta (cargos del mes, préstamos, lo que pagó por ti).
    Pagos entre ustedes: lo que le pasaste y lo que te devolvió. */
 function desglosePersona(c){
-  const movs=MOVS.filter(x=>x.estado==='pagado'&&incluye(x,c));
+  const cerr=new Set(((cfg().cruces||{})[c.id]||{}).cerrados||[]); // movimientos que ya se cruzaron y quedaron saldados
+  const todos=MOVS.filter(x=>x.estado==='pagado'&&incluye(x,c));
+  const cerrados=todos.filter(x=>cerr.has(x.id)); const movs=todos.filter(x=>!cerr.has(x.id));
+  const efecto=x=>(x.tipo==='Egreso'&&x.destino===c.id)||(x.tipo==='Transferencia'&&x.destino===c.id)?Number(x.monto)||0:-(Number(x.monto)||0);
   const grupos=[]; const add=(k,tit,va,r)=>{ let g=grupos.find(x=>x.k===k); if(!g){ g={k,tit,va,items:[]}; grupos.push(g); } g.items.push(r); };
   for(const r of movs.filter(x=>x.tipo==='Egreso'&&x.destino===c.id).sort((a,b)=>a.fecha.localeCompare(b.fecha))){
     const p=cuenta(r.cuenta);
@@ -518,7 +521,7 @@ function desglosePersona(c){
   const leDebes=movs.filter(x=>x.tipo==='Egreso'&&x.cuenta===c.id).sort((a,b)=>a.fecha.localeCompare(b.fecha));
   const pagos=movs.filter(x=>x.tipo==='Transferencia'&&(x.destino===c.id||x.cuenta===c.id)).sort((a,b)=>a.fecha.localeCompare(b.fecha));
   const ini=Number(c.saldo_inicial)||0;
-  return {grupos,leDebes,pagos,ini,teDebe:sum(grupos.flatMap(g=>g.items)),tuDebes:sum(leDebes),
+  return {grupos,leDebes,pagos,ini,cerrados,netoCerrado:sum(cerrados,efecto),teDebe:sum(grupos.flatMap(g=>g.items)),tuDebes:sum(leDebes),
     pagado:sum(pagos.filter(x=>x.destino===c.id))-sum(pagos.filter(x=>x.cuenta===c.id))};
 }
 function personaCard(c,sal){
@@ -532,6 +535,7 @@ function personaCard(c,sal){
   h+=D.leDebes.length?`<ul class="list">${D.leDebes.map(r=>li(r)).join('')}</ul>`:'<div class="small muted">Nada por ahora.</div>';
   h+=`</div><div class="sect"><div class="t">Pagos entre ustedes</div>`;
   h+=D.pagos.length?`<ul class="list">${D.pagos.map(r=>li({...r,concepto:r.destino===c.id?`Le pasaste${r.concepto?' · '+r.concepto:''}`:`Te pagó${r.concepto?' · '+r.concepto:''}`},r.destino===c.id?'+':'−')).join('')}</ul>`:'<div class="small muted">Ninguno por ahora.</div>';
+  if(D.cerrados.length) h+=`<details style="margin-top:8px"><summary class="small muted">Ya cruzado antes: ${D.cerrados.length} movimientos${D.netoCerrado?` (queda ${D.netoCerrado>0?'a tu favor':'a su favor'} ${fmt(Math.abs(D.netoCerrado))})`:', quedaron saldados'}</summary><ul class="list">${D.cerrados.sort((a,b)=>a.fecha.localeCompare(b.fecha)).map(r=>li(r,(r.destino===c.id)?'+':'−')).join('')}</ul></details>`;
   if(D.ini) h+=`<div class="small muted" style="margin-top:6px">Saldo con el que empezó la cuenta: ${D.ini>0?`te debía ${fmt(D.ini)}`:`le debías ${fmt(-D.ini)}`}.</div>`;
   h+=`</div><div class="note ${v<0?'warn':''}">En total: <b>${esc(txtPersona(c,v))}</b>.</div>
     <div class="row"><button class="btn sec" data-pc="${c.id}">${esc(c.nombre)} me pagó</button><button class="btn sec" data-pp="${c.id}">Yo le pagué</button></div>
@@ -1097,7 +1101,7 @@ function viewAjustes(){
   <div class="card"><h3>📥 Importar historial</h3><p class="small muted">Sube <code>historial_2026.json</code>. Hazlo una sola vez: si lo subes dos veces, se duplican.</p>
     <input type="file" id="fimp" accept=".json,application/json" class="txt"><div id="impst" class="small" style="margin-top:8px"></div></div>
   <div class="card"><h3>📤 Exportar</h3><p class="small muted">Descarga todo en CSV con las mismas columnas de tu Excel.</p><button class="btn sec" id="exp">Descargar CSV</button></div>
-  <p class="small muted" style="text-align:center">Mis Cuentas v3.7 · Nunca pide ni guarda claves de tu banco.</p>`;
+  <p class="small muted" style="text-align:center">Mis Cuentas v3.8 · Nunca pide ni guarda claves de tu banco.</p>`;
 }
 function bindAjustes(){
   $('#pnomok').onclick=async()=>{ try{ await savePerfil({nombre:$('#pnom').value.trim()}); toast('Perfil guardado'); }catch(e){ toast(e.message); } };
