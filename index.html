@@ -390,7 +390,7 @@ function pendVirtuales(){
 
 /* ---------- resumen y plan del mes ---------- */
 function resumenMes(list,m){
-  const sinAj=list.filter(r=>r.categoria!=='Ajuste');
+  const sinAj=list.filter(r=>r.categoria!=='Ajuste'&&!(r.tipo==='Egreso'&&r.categoria==='Cruce de cuentas'&&cuenta(r.cuenta)?.tipo==='prestamo')); // lo que una persona te prestó no es gasto del mes
   const pag=sinAj.filter(r=>r.estado==='pagado'), pen=sinAj.filter(r=>r.estado==='pendiente');
   const ing=sum(pag.filter(r=>r.tipo==='Ingreso')); const egTodo=pag.filter(r=>r.tipo==='Egreso'); const eg=egTodo.filter(r=>!r.destino); const porOtros=sum(egTodo.filter(r=>r.destino));
   const egr=sum(eg), cred=sum(eg.filter(r=>r.metodo==='Crédito'));
@@ -499,17 +499,61 @@ async function monthCard(m){
     <div style="display:flex;justify-content:space-between;align-items:center"><span class="small muted">Desliza para ver otros meses</span><button class="link" data-movs="${m}">Ver movimientos</button></div></div>`;
   return h;
 }
+/* Persona (cruce de cuentas): desglose de quién le debe a quién.
+   Ella te debe: lo que pagaste por ella, agrupado por cómo lo pagaste (y a qué cuenta vuelve su pago).
+   Tú le debes: lo que queda a su cuenta (cargos del mes, préstamos, lo que pagó por ti).
+   Pagos entre ustedes: lo que le pasaste y lo que te devolvió. */
+function desglosePersona(c){
+  const movs=MOVS.filter(x=>x.estado==='pagado'&&incluye(x,c));
+  const grupos=[]; const add=(k,tit,va,r)=>{ let g=grupos.find(x=>x.k===k); if(!g){ g={k,tit,va,items:[]}; grupos.push(g); } g.items.push(r); };
+  for(const r of movs.filter(x=>x.tipo==='Egreso'&&x.destino===c.id).sort((a,b)=>a.fecha.localeCompare(b.fecha))){
+    const p=cuenta(r.cuenta);
+    if(p&&p.tipo==='tarjeta'){ const ci=ciclo(p);
+      if(ci&&r.fecha>ci.ext.hasta){ const caj=cajitaDe(p,ci.act.hasta); add('a'+p.id,`${p.nombre}, ciclo que pagas el ${ci.act.pago?shortDate(ci.act.pago):'próximo mes'}`,caj?.nombre,r); }
+      else if(ci&&r.fecha>=ci.ext.desde){ const caj=cajitaDe(p,ci.ext.hasta); add('e'+p.id,`${p.nombre}, extracto que pagas el ${ci.ext.pago?shortDate(ci.ext.pago):'—'}`,caj?.nombre,r); }
+      else add('o'+p.id,`${p.nombre}, extractos anteriores (ya pagados a la tarjeta)`,null,r);
+    } else add('d'+(p?.id||''),`${p?.tipo==='banco'?'Débito':p?.nombre||'Otra cuenta'}, ya pagado`,p?.nombre,r);
+  }
+  const orden=k=>({d:0,e:1,a:2,o:3}[k[0]]??9); grupos.sort((a,b)=>orden(a.k)-orden(b.k));
+  const leDebes=movs.filter(x=>x.tipo==='Egreso'&&x.cuenta===c.id).sort((a,b)=>a.fecha.localeCompare(b.fecha));
+  const pagos=movs.filter(x=>x.tipo==='Transferencia'&&(x.destino===c.id||x.cuenta===c.id)).sort((a,b)=>a.fecha.localeCompare(b.fecha));
+  const ini=Number(c.saldo_inicial)||0;
+  return {grupos,leDebes,pagos,ini,teDebe:sum(grupos.flatMap(g=>g.items)),tuDebes:sum(leDebes),
+    pagado:sum(pagos.filter(x=>x.destino===c.id))-sum(pagos.filter(x=>x.cuenta===c.id))};
+}
 function personaCard(c,sal){
-  const v=sal[c.id]; const m=ym(today()); const del=MOVS.filter(x=>ym(x.fecha)===m&&x.estado==='pagado'&&incluye(x,c));
-  const cargo=sum(del.filter(x=>x.tipo==='Egreso'&&x.cuenta===c.id));             // fijos a su nombre (ayudas, plan…)
-  const porElla=sum(del.filter(x=>x.tipo==='Egreso'&&x.destino===c.id));          // lo que pagaste por ella (mercados…)
-  const lePasaste=sum(del.filter(x=>x.tipo==='Transferencia'&&x.destino===c.id));
-  const teDevolvio=sum(del.filter(x=>x.tipo==='Transferencia'&&x.cuenta===c.id));
-  return `<div class="card"><h3>🧑 Cruce con ${esc(c.nombre)} <span class="r ${v<0?'out':v>0?'in':'muted'}">${v>0?'Te debe':v<0?'Le debes':'A paz y salvo'} ${v?fmtP(Math.abs(v)):''}</span></h3>
-    <div class="split"><div>Le corresponde<b>${fmt(cargo)}</b></div><div>Pagaste por ${esc(c.nombre)}<b>${fmt(porElla)}</b></div><div style="text-align:right">Movido<b>${fmt(lePasaste-teDevolvio)}</b></div></div>
-    <div class="small muted" style="margin-top:6px">En ${monthShort(m).toLowerCase()}: lo que le corresponde se descuenta y lo que pagas por ${esc(c.nombre)} (ej. mercados) se suma. En total: ${txtPersona(c,v)}.</div>
-    <button class="btn" data-cruce="${c.id}">Hacer el cruce del mes</button>
-    <div class="row"><button class="btn sec" data-pp="${c.id}">Le pasé plata</button><button class="btn sec" data-pc="${c.id}">Me devolvió</button></div></div>`;
+  const v=sal[c.id]; const D=desglosePersona(c);
+  const li=(r,signo)=>`<li class="item" data-mov="${r.id}"><div class="main"><div class="t">${esc(r.concepto)||'<span class="muted">(sin concepto)</span>'}</div><div class="s">${shortDate(r.fecha)}${r.nota?' · '+esc(r.nota):''}</div></div><div class="v">${signo||''}${fmt(r.monto)}</div></li>`;
+  const grupo=(tit,tot,n,extra,items)=>`<details style="margin-top:6px"><summary><b>${tit}:</b> ${fmt(tot)} en ${n} ${n===1?'movimiento':'movimientos'}${extra?`<div class="small muted">${extra}</div>`:''}</summary><ul class="list">${items}</ul></details>`;
+  let h=`<div class="card"><h3>🧑 ${esc(c.nombre)} <span class="r ${v<0?'out':v>0?'in':'muted'}">${v>0?'Te debe':v<0?'Le debes':'A paz y salvo'} ${v?fmtP(Math.abs(v)):''}</span></h3>`;
+  h+=`<div class="sect" style="border:0;margin:0;padding:0"><div class="t">${esc(c.nombre)} te debe ${fmtP(D.teDebe)}</div>`;
+  h+=D.grupos.length?D.grupos.map(g=>grupo(esc(g.tit),sum(g.items),g.items.length,g.va?`Lo que te pague de esto va a ${esc(g.va)}.`:'',g.items.map(r=>li(r)).join(''))).join(''):'<div class="small muted">Nada por ahora.</div>';
+  h+=`</div><div class="sect"><div class="t">Tú le debes ${fmtP(D.tuDebes+(D.ini<0?-D.ini:0))}</div>`;
+  h+=D.leDebes.length?`<ul class="list">${D.leDebes.map(r=>li(r)).join('')}</ul>`:'<div class="small muted">Nada por ahora.</div>';
+  h+=`</div><div class="sect"><div class="t">Pagos entre ustedes</div>`;
+  h+=D.pagos.length?`<ul class="list">${D.pagos.map(r=>li({...r,concepto:r.destino===c.id?`Le pasaste${r.concepto?' · '+r.concepto:''}`:`Te pagó${r.concepto?' · '+r.concepto:''}`},r.destino===c.id?'+':'−')).join('')}</ul>`:'<div class="small muted">Ninguno por ahora.</div>';
+  if(D.ini) h+=`<div class="small muted" style="margin-top:6px">Saldo con el que empezó la cuenta: ${D.ini>0?`te debía ${fmt(D.ini)}`:`le debías ${fmt(-D.ini)}`}.</div>`;
+  h+=`</div><div class="note ${v<0?'warn':''}">En total: <b>${esc(txtPersona(c,v))}</b>.</div>
+    <div class="row"><button class="btn sec" data-pc="${c.id}">${esc(c.nombre)} me pagó</button><button class="btn sec" data-pp="${c.id}">Yo le pagué</button></div>
+    <button class="btn sec" data-prest="${c.id}">${esc(c.nombre)} me prestó o pagó por mí</button>
+    <button class="btn" data-cruce="${c.id}">Hacer el cruce del mes</button></div>`;
+  return h;
+}
+/* Lo que la persona te prestó o pagó por ti: queda a su cuenta (baja lo que te debe). No es un egreso tuyo del mes. */
+function prestoDlg(c){
+  const d=$('#dlg'); const sal=saldos();
+  d.innerHTML=`<h3>${esc(c.nombre)} me prestó o pagó por mí</h3><p class="small muted" style="margin:0">${esc(txtPersona(c,sal[c.id]))}</p>
+    <label class="lbl">Monto</label><div class="amount"><span>$</span><input id="prm" inputmode="numeric"></div>
+    <label class="lbl">¿Qué fue?</label><input class="txt" id="prc" placeholder="Ej: Préstamo en efectivo">
+    <label class="lbl">Fecha</label><input class="txt" type="date" id="prf" value="${today()}">
+    <div class="note">Queda como algo que le debes a ${esc(c.nombre)}. No mueve plata de tus cuentas ni cuenta como gasto del mes.</div>
+    <button class="btn" id="prok">Registrar</button><button class="btn sec" id="prno">Cancelar</button>`;
+  moneyInput($('#prm')); $('#prno').onclick=()=>d.close();
+  $('#prok').onclick=async()=>{ const v=parseMoney($('#prm').value); const con=$('#prc').value.trim(); if(!v||!con){ toast('Escribe el monto y qué fue'); return; }
+    $('#prok').disabled=true;
+    try{ MOVS.unshift(await S.create('movimientos',{fecha:$('#prf').value||today(),tipo:'Egreso',categoria:'Cruce de cuentas',concepto:con,monto:v,presupuesto:null,metodo:'Cruce',cuenta:c.id,destino:'',estado:'pagado',separado:true,vence:'',nota:''}));
+      d.close(); toast('Registrado'); refreshBadge(); render(); }catch(e){ toast(e.status?e.message:'Sin conexión'); $('#prok').disabled=false; } };
+  d.showModal();
 }
 /* Cruce del mes con una persona (ej. tu mamá): lo que le corresponde vs lo que pagaste por ella */
 function cruceCfg(p){ const x=(cfg().cruces||{})[p.id]; if(x) return JSON.parse(JSON.stringify(x));
@@ -571,6 +615,7 @@ function bindInicio(){ bindMonth();
     const cz=e.target.closest('[data-cruce]'); if(cz) return cruceDlg(cuenta(cz.dataset.cruce));
     const pp=e.target.closest('[data-pp]'); if(pp) return cobrarDlg(cuenta(pp.dataset.pp),'pago');
     const pc=e.target.closest('[data-pc]'); if(pc) return cobrarDlg(cuenta(pc.dataset.pc),'cobro');
+    const pr=e.target.closest('[data-prest]'); if(pr) return prestoDlg(cuenta(pr.dataset.prest));
     const mv=e.target.closest('[data-movs]'); if(mv){ st.month=mv.dataset.movs; return go('movs'); }
     const g=e.target.closest('[data-go]'); if(g) return go(g.dataset.go); }; }
 
@@ -605,6 +650,7 @@ function viewTarjeta(){
       h+=lista(c.act.compras,`Compras del ciclo actual · ${fmt(c.act.total)}`)+`<details><summary>Ver las ${c.ext.compras.length} compras del extracto · ${fmt(c.ext.total)}</summary>${lista(c.ext.compras,'Compras del extracto')}</details>`; } }
   h+=`<div class="day">Deudas y préstamos</div><div class="card">${ds.length?`<ul class="list">${ds.map(d=>`<li class="item" data-acc="${d.id}"><div class="ic">${TIPOS_CUENTA[d.tipo].e}</div><div class="main"><div class="t">${esc(d.nombre)}</div><div class="s">${d.tipo==='deuda'?'Le debes':txtPersona(d,sal[d.id])}${d.pago_dia?` · abonas el ${d.pago_dia} de cada mes`:''}</div></div><div class="v ${d.tipo==='deuda'||sal[d.id]<0?'out':'in'}">${fmtP(Math.abs(sal[d.id]))}</div></li>`).join('')}</ul>`:'<p class="small muted" style="margin:0"><b>Le debo a alguien</b>: un préstamo que vas abonando. <b>Persona (cruce de cuentas)</b>: alguien con quien cruzas cuentas, como tu mamá. Lo que le corresponde se le descuenta, lo que pagas por ella se le suma, y la app te dice quién le debe a quién.</p>'}
     <div class="row"><button class="btn sec" data-new="deuda">＋ Le debo a alguien</button><button class="btn sec" data-new="prestamo">＋ Persona (cruce de cuentas)</button></div></div>
+  ${personas().map(p=>personaCard(p,sal)).join('')}
   <div class="note">💡 <b>Cómo funciona la tarjeta:</b> cada compra con tarjeta suma al ciclo actual. Al corte, ese total pasa a ser el extracto y aparece en <b>Por pagar</b> con su fecha. Cuando pases plata a tu cajita, toca <b>Separar</b>. Al pagar, usa <b>Pagar tarjeta</b>: sale de la cajita y no se cuenta dos veces como egreso.</div>`;
   return h;
 }
@@ -614,6 +660,10 @@ function bindTarjeta(){ $('#main').onclick=e=>{
   const p=e.target.closest('[data-paytc]'); if(p) return pagarPasivoDlg(cuenta(p.dataset.paytc));
   const g=e.target.closest('[data-tccfg]'); if(g) return tcCfgDlg(cuenta(g.dataset.tccfg));
   const a=e.target.closest('[data-acc]'); if(a) return cuentaDlg(cuenta(a.dataset.acc));
+  const cz=e.target.closest('[data-cruce]'); if(cz) return cruceDlg(cuenta(cz.dataset.cruce));
+  const pp=e.target.closest('[data-pp]'); if(pp) return cobrarDlg(cuenta(pp.dataset.pp),'pago');
+  const pc=e.target.closest('[data-pc]'); if(pc) return cobrarDlg(cuenta(pc.dataset.pc),'cobro');
+  const pr=e.target.closest('[data-prest]'); if(pr) return prestoDlg(cuenta(pr.dataset.prest));
   const mv=e.target.closest('[data-mov]'); if(mv){ const r=MOVS.find(x=>x.id===mv.dataset.mov); if(r) editar(r); } }; }
 function chipsCuentas(id,list,sel){ return `<div class="chips" id="${id}">${list.map(c=>`<button class="chip ${c.id===sel?'on':''}" data-id="${c.id}">${esc(accLabel(c))}</button>`).join('')}</div>`; }
 function bindChips(sel,cb){ const box=$(sel); if(!box) return; box.onclick=e=>{ const b=e.target.closest('button[data-id]'); if(!b) return; box.querySelectorAll('.chip').forEach(x=>x.classList.toggle('on',x===b)); cb(b.dataset.id); }; }
@@ -1047,7 +1097,7 @@ function viewAjustes(){
   <div class="card"><h3>📥 Importar historial</h3><p class="small muted">Sube <code>historial_2026.json</code>. Hazlo una sola vez: si lo subes dos veces, se duplican.</p>
     <input type="file" id="fimp" accept=".json,application/json" class="txt"><div id="impst" class="small" style="margin-top:8px"></div></div>
   <div class="card"><h3>📤 Exportar</h3><p class="small muted">Descarga todo en CSV con las mismas columnas de tu Excel.</p><button class="btn sec" id="exp">Descargar CSV</button></div>
-  <p class="small muted" style="text-align:center">Mis Cuentas v3.6 · Nunca pide ni guarda claves de tu banco.</p>`;
+  <p class="small muted" style="text-align:center">Mis Cuentas v3.7 · Nunca pide ni guarda claves de tu banco.</p>`;
 }
 function bindAjustes(){
   $('#pnomok').onclick=async()=>{ try{ await savePerfil({nombre:$('#pnom').value.trim()}); toast('Perfil guardado'); }catch(e){ toast(e.message); } };
